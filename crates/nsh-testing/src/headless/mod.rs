@@ -67,6 +67,7 @@ use nsh_core::{
     AlertDialogRequest, ApproxTextEngine, Command, DialogButtonStyle, EventKind, EventPayload,
     MountBatch, MountItem, NodeId, PayloadValue, Point, Points, PressEvent, ROOT_ID, Size,
     SubmitBehavior, TextEngine,
+    element::PropEnum,
     geometry::{point, px},
     platform::{InputModality, Os},
     text_edit::{char_len, clip_chars},
@@ -105,6 +106,9 @@ const SETTLE: Duration = Duration::from_secs(2);
 const MAX_IDLE: Duration = Duration::from_secs(10);
 /// How far a scroll moves per display frame, in points.
 const SCROLL_STEP: Points = Points(10.0);
+/// Simulated keyboard height in a viewport large enough to contain it.
+const SOFT_KEYBOARD_HEIGHT: Points = Points(300.0);
+
 /// On a manual clock: how long a wait looks in real time for batches
 /// between two of its frames, for what the app's clock does not bring (a
 /// response a test's function gives).
@@ -113,6 +117,23 @@ const FRAME_LOOK: Duration = Duration::from_millis(1);
 /// display frame would cost a round trip every 16 ms of the app's time
 /// (ten seconds: 625 of them); animations still run on the way.
 const WAIT_STEP: Duration = Duration::from_millis(100);
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SoftKeyboard {
+    Disabled,
+    Hidden,
+    Visible,
+}
+
+impl SoftKeyboard {
+    fn height(self, viewport: Points) -> Points {
+        if self == Self::Visible {
+            viewport.clamp(Points::ZERO, SOFT_KEYBOARD_HEIGHT)
+        } else {
+            Points::ZERO
+        }
+    }
+}
 
 struct ChannelSink {
     batches: Sender<MountBatch>,
@@ -466,6 +487,7 @@ pub struct Headless {
     clock_grace: Duration,
     /// The surface's environment and size, as the platform last reported.
     environment: Environment,
+    soft_keyboard: SoftKeyboard,
     viewport: Size<Points>,
     observer: Option<Observer>,
     /// The app's clock.
@@ -733,6 +755,7 @@ impl Headless {
             clock_wait: MAX_IDLE,
             clock_grace: MAX_IDLE,
             environment,
+            soft_keyboard: SoftKeyboard::Disabled,
             viewport,
             observer: None,
             clock,
@@ -1162,6 +1185,9 @@ impl Headless {
         self.step(format!("setViewport({}, {})", size.width, size.height));
         self.viewport = size;
         self.screen.set_viewport(size);
+        if self.soft_keyboard == SoftKeyboard::Visible {
+            self.environment.keyboard_height = self.soft_keyboard.height(size.height);
+        }
         self.environment.window = size;
         if let Some(windows) = &mut self.windows {
             // A desktop run shows the app's own window: the viewport step
@@ -1190,6 +1216,45 @@ impl Headless {
         change(&mut self.environment);
         self.engine.control().set_environment(self.environment);
         self.done()
+    }
+
+    /// Shows or hides the simulated software keyboard. While enabled, it
+    /// follows editable input focus and text operations preserve input modality.
+    pub fn soft_keyboard(&mut self, enabled: bool) -> Result<(), String> {
+        self.step(format!("softKeyboard({enabled})"));
+        self.set_soft_keyboard(if enabled {
+            SoftKeyboard::Visible
+        } else {
+            SoftKeyboard::Disabled
+        });
+        self.done()
+    }
+
+    fn set_soft_keyboard(&mut self, state: SoftKeyboard) {
+        self.soft_keyboard = state;
+        let height = state.height(self.viewport.height);
+        if self.environment.keyboard_height != height {
+            self.environment.keyboard_height = height;
+            self.environment.keyboard_duration = 250.0;
+            self.engine.control().set_environment(self.environment);
+        }
+    }
+
+    fn keyboard_focus_changed(&mut self) {
+        if self.soft_keyboard != SoftKeyboard::Disabled {
+            self.set_soft_keyboard(if self.focused_input_editable() {
+                SoftKeyboard::Visible
+            } else {
+                SoftKeyboard::Hidden
+            });
+        }
+    }
+
+    fn focused_input_editable(&self) -> bool {
+        self.screen
+            .focused()
+            .and_then(|id| self.screen.input(id))
+            .is_some_and(|input| input.config.editable)
     }
 
     /// The engine: [`Engine::control`] sends it input.
@@ -1432,7 +1497,14 @@ impl Headless {
     fn apply(&mut self, batch: &MountBatch) {
         let focused = self.screen.focused();
         let before = focused.or(self.screen.key_focus());
+        let editable =
+            (self.soft_keyboard != SoftKeyboard::Disabled).then(|| self.focused_input_editable());
         self.screen.apply(batch);
+        if focused == self.screen.focused()
+            && editable.is_some_and(|old| old != self.focused_input_editable())
+        {
+            self.keyboard_focus_changed();
+        }
         self.selection_batch_applied();
         for (id, states) in self.screen.take_restated() {
             self.engine.control().set_states(id, states);
@@ -1457,6 +1529,14 @@ impl Headless {
         self.animator.show(&mut self.screen);
         for item in &batch.items {
             match item {
+                MountItem::Command {
+                    id: ROOT_ID,
+                    command: Command::Blur,
+                } if self.soft_keyboard != SoftKeyboard::Disabled
+                    && self.screen.focused().is_none() =>
+                {
+                    self.set_soft_keyboard(SoftKeyboard::Hidden);
+                }
                 MountItem::Command {
                     id,
                     command: Command::InsertText(text),
@@ -2821,6 +2901,35 @@ impl Headless {
     /// its bindings of those keys, not just what its keyboard sink holds.
     pub fn clear(&mut self, selector: &str) -> Result<(), String> {
         let id = self.input_step(selector, format!("clear({selector})"))?;
+        if self.soft_keyboard != SoftKeyboard::Disabled {
+            // The software keyboard selects through the field's edit action,
+            // then deletes the selection. Neither invokes hardware shortcuts.
+            self.settle();
+            if self.screen.focused() != Some(id) {
+                return self.done();
+            }
+            if self
+                .screen
+                .edit_menu()
+                .is_some_and(|(target, _)| target == id)
+            {
+                self.send(
+                    id,
+                    EventKind::EditAction,
+                    EventPayload::Map(vec![(
+                        "action",
+                        PayloadValue::Str(nsh_core::EditAction::SelectAll.js_name().into()),
+                    )]),
+                );
+            } else if !self.soft_edit_binding(id, "mod+a")? {
+                self.select_all(id);
+            }
+            self.settle();
+            if self.screen.focused() == Some(id) && !self.soft_edit_binding(id, "backspace")? {
+                self.backspace(id);
+            }
+            return self.done();
+        }
         self.input_with(InputModality::Keyboard);
         // Each key on the screen as the last left it: the focus' own
         // bindings (an `Editor`'s) are mounted once the focus settles.
@@ -2846,7 +2955,9 @@ impl Headless {
     /// character past `maxLength` is dropped.
     pub fn type_text(&mut self, selector: &str, text: &str) -> Result<(), String> {
         let id = self.input_step(selector, format!("type({selector}, {text:?})"))?;
-        self.input_with(InputModality::Keyboard);
+        if self.soft_keyboard == SoftKeyboard::Disabled {
+            self.input_with(InputModality::Keyboard);
+        }
         for c in text.chars() {
             let multiline = self.screen.input(id).is_some_and(|i| i.config.multiline);
             if c == '\n' && !multiline {
@@ -2955,7 +3066,9 @@ impl Headless {
     /// break in a multiline input.
     pub fn submit(&mut self, selector: &str) -> Result<(), String> {
         let id = self.input_step(selector, format!("submit({selector})"))?;
-        self.input_with(InputModality::Keyboard);
+        if self.soft_keyboard == SoftKeyboard::Disabled {
+            self.input_with(InputModality::Keyboard);
+        }
         self.return_key(id);
         self.done()
     }
@@ -3017,6 +3130,7 @@ impl Headless {
                 self.send(old, EventKind::Blur, EventPayload::None);
             }
             self.screen.set_focused(Some(id));
+            self.keyboard_focus_changed();
             self.set_focused_state(id, true);
             self.send(id, EventKind::Focus, EventPayload::None);
             self.select_on_focus(id);
@@ -3216,6 +3330,7 @@ impl Headless {
         self.send(id, EventKind::SubmitEditing, payload);
         if behavior == SubmitBehavior::BlurAndSubmit {
             self.screen.set_focused(None);
+            self.keyboard_focus_changed();
             self.set_focused_state(id, false);
             self.send(id, EventKind::Blur, EventPayload::None);
         }

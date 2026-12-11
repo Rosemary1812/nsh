@@ -99,6 +99,9 @@ pub(crate) trait Driver: Send {
     fn next_frame(&mut self, timeout: Duration) -> Result<Duration, String>;
     fn set_viewport(&mut self, size: Size<Points>) -> Result<(), String>;
     fn set_color_scheme(&mut self, scheme: ColorScheme) -> Result<(), String>;
+    fn soft_keyboard(&mut self, _enabled: bool) -> Result<(), String> {
+        Err(headless_only("softKeyboard"))
+    }
     /// Whether the app is in use, as the system reports it (`lifecycle()`).
     fn set_lifecycle(&mut self, state: Lifecycle) -> Result<(), String> {
         let _ = state;
@@ -358,6 +361,9 @@ impl Driver for Headless {
         self.set_environment(&format!("setColorScheme({name})"), |e| {
             e.color_scheme = scheme;
         })
+    }
+    fn soft_keyboard(&mut self, enabled: bool) -> Result<(), String> {
+        Headless::soft_keyboard(self, enabled)
     }
     fn set_lifecycle(&mut self, state: Lifecycle) -> Result<(), String> {
         self.set_environment(&format!("setLifecycle({})", state.name()), |e| {

@@ -876,9 +876,24 @@ fn input_targets_report_document_values_and_do_not_edit_covering_fields() {
     };
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/testing/input-target");
     let results = run_file(&run, &dir.join("App.test.tsx"), &mut |_| {}).unwrap();
-    assert_eq!(results.len(), 5);
+    assert_eq!(results.len(), 6);
     let failed: Vec<_> = results.iter().filter(|r| r.failure.is_some()).collect();
     assert!(failed.is_empty(), "{failed:#?}");
+}
+
+#[test]
+fn soft_keyboard_follows_focus_and_preserves_input_modality() {
+    let run = TestRun {
+        ui_sets: vec![nsh_base::registry()],
+        compile: compiler(vec![nsh_base::registry()]),
+        ..test_run(None)
+    };
+    let file = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests/compat/cases/modules/soft-keyboard/App.test.tsx");
+    let results = run_file(&run, &file, &mut |_| {}).unwrap();
+    let failed: Vec<_> = results.iter().filter(|r| r.failure.is_some()).collect();
+    assert!(failed.is_empty(), "{failed:#?}");
+    assert_eq!(results.len(), 6);
 }
 
 mod drag;

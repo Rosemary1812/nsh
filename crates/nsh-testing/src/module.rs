@@ -3042,6 +3042,12 @@ impl App {
         step(&this, move |app| app.fail_open_urls(&url)).await
     }
 
+    /// Shows or hides the simulated software keyboard. While enabled, typing,
+    /// clearing and submitting preserve the current input modality. Headless only.
+    pub async fn soft_keyboard(this: Instance<Self>, enabled: bool) -> Result<(), JsError> {
+        step(&this, move |app| app.soft_keyboard(enabled)).await
+    }
+
     /// Moves the app to `state`, as the system does when the user leaves it
     /// (`"background"`), switches to another app or window (`"inactive"`)
     /// and comes back (`"active"`); `lifecycle()` follows. Headless only.

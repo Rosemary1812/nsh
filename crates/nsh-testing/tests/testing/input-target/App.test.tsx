@@ -60,3 +60,16 @@ test("covered input steps never edit the input above", async () => {
     expect(app.value("over")).toBe("O");
   }
 });
+
+test("software clear selects the Editor document even with no edit menu", async () => {
+  const app = await open("./App.tsx", { platform: "ios" });
+  await app.softKeyboard(true);
+  expect(app.value("ed")).toBe("Hallo\nworld");
+  await app.clear("ed");
+  expect(app.value("ed")).toBe("");
+  await app.type("ed", "typed");
+  await app.press("Update document");
+  expect(app.value("ed")).toBe("external\nupdate");
+  await app.clear("ed");
+  expect(app.value("ed")).toBe("");
+});

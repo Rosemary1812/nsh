@@ -456,6 +456,7 @@ fn autosaves() {
 | `await app.failOpenUrls(url)` | 从此刻起，应用打开的、与 `url` 匹配的 URL 都打开失败：`openUrl` resolve 为 `{ opened: false }`，就像设备上没有能打开它们的应用，测试便可检查应用此时显示的内容。`url` 整体匹配，其中的 `*` 匹配任意内容（`"https://example.com/*"`），与 `network` 路由的写法相同；`app.openedUrls()` 仍会列出它们。然后等待应用安静下来。仅限 headless 运行。 |
 | `await app.setViewport(width, height)` | 改变视口大小，就像旋转设备或调整窗口大小那样（`windowSize()`）。 |
 | `await app.setColorScheme(scheme)` | 像用户那样把系统外观切换为 `"light"` 或 `"dark"`。 |
+| `await app.softKeyboard(enabled)` | 显示或隐藏 headless 软件键盘。开启后，`keyboardFrame()` 报告 300 点高度（以视口高度为上限）和 250 毫秒的过渡时间。可编辑输入框聚焦时显示键盘，失焦时隐藏。`type`、`clear` 和 `submit` 保留当前的 `inputModality()`。软键盘回车使用 `submit`。`keyboard.press` 发送硬件按键。关闭模拟后，文本输入恢复硬件键盘行为。 |
 | `await app.setLifecycle(state)` | 把应用移到 `"background"`、`"inactive"` 或 `"active"`，就像用户离开应用、切换到另一个应用或窗口、再回来时系统所做的那样（`lifecycle()`）。仅限 headless 运行。 |
 | `await app.wake()` | 让系统从睡眠中唤醒，就像用户打开笔记本的盖子：`wakeCount()` 加一，`lifecycle()` 保持不变。仅限 headless 运行。 |
 | `await app.setReservedRegions(regions)` | 把设备保留的区域（`reservedRegions()`）整个换成 `regions`，每项是 `kind` 和 `bounds`，格式同 `open` 的 `reservedRegions`（`[]` 表示没有），就像显示屏折叠或展开时系统报告的那样。仅限 headless 运行。 |

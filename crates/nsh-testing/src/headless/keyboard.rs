@@ -654,6 +654,7 @@ impl Headless {
             }
             self.set_focused_state(new, true);
         }
+        self.keyboard_focus_changed();
         if let Some(old) = from {
             self.set_focused_state(old, false);
             self.send(old, EventKind::Blur, EventPayload::None);
@@ -675,6 +676,7 @@ impl Headless {
     pub(super) fn focus_calls(&mut self, batch: &MountBatch, focused: Option<NodeId>) {
         let now = self.screen.focused();
         if now != focused {
+            self.keyboard_focus_changed();
             // As in `move_focus`: the view the focus reaches reports first.
             let key = now.and_then(|_| self.screen.key_focus());
             if let Some(new) = now {
@@ -780,8 +782,40 @@ impl Headless {
         false
     }
 
+    /// A component with its own document (Editor) registers its editing
+    /// actions while focused. Its soft Select All and Delete act there too,
+    /// without delivering hardware keys to application shortcuts.
+    pub(super) fn soft_edit_binding(&self, field: NodeId, keys: &str) -> Result<bool, String> {
+        if !self.screen.in_focus_scope(field) {
+            return Ok(false);
+        }
+        let stroke = Keystroke::parse(keys, self.environment.os).map_err(|e| e.to_string())?;
+        let window = self
+            .windows
+            .as_ref()
+            .and_then(|w| w.focused())
+            .unwrap_or(ROOT_ID);
+        let binding = self.screen.keymap().and_then(|map| {
+            map.bindings().iter().rev().find(|binding| {
+                binding.for_focus
+                    && binding.in_text
+                    && binding.keystroke == stroke
+                    && binding.window.is_none_or(|w| w == window)
+            })
+        });
+        let Some(binding) = binding else {
+            return Ok(false);
+        };
+        self.engine.control().dispatch_event(
+            ROOT_ID,
+            EventKind::KeyCommand,
+            EventPayload::Value(PayloadValue::Number(f64::from(binding.id))),
+        );
+        Ok(!binding.pass_through)
+    }
+
     /// Backspace in input `id`: its last character goes.
-    fn backspace(&mut self, id: nsh_core::NodeId) {
+    pub(super) fn backspace(&mut self, id: nsh_core::NodeId) {
         self.key_press(id, "Backspace");
         let Some(input) = self.screen.input_mut(id) else {
             return;
