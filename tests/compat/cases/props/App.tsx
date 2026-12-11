@@ -9,6 +9,7 @@ import PropsInputConfig from "./props-input-config";
 import PropsListEvents from "./props-list-events";
 import PropsListFollow from "./props-list-follow";
 import PropsListLayout from "./props-list-layout";
+import PropsListOverscan from "./props-list-overscan";
 import PropsListPrefetch from "./props-list-prefetch";
 import PropsListStart from "./props-list-start";
 import PropsListStickyOffset from "./props-list-sticky-offset";
@@ -35,6 +36,7 @@ const cases: Record<string, () => JSX.Element> = {
   "props-list-events": PropsListEvents,
   "props-list-follow": PropsListFollow,
   "props-list-layout": PropsListLayout,
+  "props-list-overscan": PropsListOverscan,
   "props-list-prefetch": PropsListPrefetch,
   "props-list-start": PropsListStart,
   "props-list-sticky-offset": PropsListStickyOffset,

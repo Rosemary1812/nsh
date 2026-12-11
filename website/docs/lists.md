@@ -190,6 +190,7 @@ A list takes every scrolling prop of the scroll view that makes sense for a list
 | `each` | `list(count, ..)` | `readonly T[]` | | The items; in Rust, the number of rows. |
 | `children` | `list(.., row)` | `(item: () => T, index: () => number) => JSX.Element` | | Renders a cell; called once per cell, see [recycling](#how-recycling-works). |
 | `estimatedItemSize` | `.estimated_item_size(px(..))` | `number` | `50` | The size of rows not measured yet, in points. |
+| `overscan` | `.overscan(0.25)` | `number` | `1` | Extra distance to render on each side, in viewports (0 to 1). Set `0.25` at mount to keep fewer offscreen rows in a dense list. A smaller buffer gives fast scrolling less time to bind rows. Lowering it later keeps existing cells available for reuse. |
 | `horizontal` | `.horizontal()` | `boolean` | `false` | Scrolls sideways. |
 | `viewport` | `.viewport(ListViewport::..)` | `"own" \| "parent"` | `"own"` | `"own"`: the list scrolls in a scroll view of its own. `"parent"`: it lies at its full length in the scroll view around it, which scrolls it with the rest of the page (see [lists in a page](#lists-in-a-page-viewportparent)). Chosen when the list is made. |
 | `numColumns` | `.columns(n)` | `number` | `1` | Items per row (vertical lists). |

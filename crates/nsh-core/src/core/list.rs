@@ -409,8 +409,6 @@ impl SparseSizes {
     }
 }
 
-/// How far beyond the viewport cells are kept rendered, in viewports.
-const OVERSCAN: f32 = 1.0;
 /// How many of the scroll's recent steps ahead of the viewport bind with
 /// the window, not paced: the rows a commit binds show a frame after the
 /// report at best (the engine's turn, then the main thread's), two or three
@@ -706,6 +704,7 @@ pub(super) struct StickyRange {
 pub(super) struct ListState {
     pub(super) count: u32,
     estimated: f32,
+    overscan_viewports: f32,
     /// Items per row (`numColumns`).
     pub(super) columns: u32,
     /// Measured main-axis item sizes and sparse row-delta prefix index.
@@ -868,6 +867,7 @@ impl ListState {
         Self {
             count: 0,
             estimated: 50.0,
+            overscan_viewports: 1.0,
             columns: 1,
             sizes: SparseSizes::default(),
             slots: Vec::new(),
@@ -2048,6 +2048,20 @@ impl ListState {
         }
     }
 
+    pub(super) fn set_overscan(&mut self, viewports: f32) -> bool {
+        // Slot assignment covers the entire window before the runtime paces cell creation.
+        if !(0.0..=1.0).contains(&viewports) {
+            log::warn!("List overscan must be between 0 and 1, got {viewports}");
+            return false;
+        }
+        if self.overscan_viewports == viewports {
+            return false;
+        }
+        self.overscan_viewports = viewports;
+        self.dirty = true;
+        true
+    }
+
     pub(super) fn set_estimated(&mut self, estimated: f32) {
         if estimated > 0.0 && estimated != self.estimated {
             // Rows not measured above the viewport change length: what is
@@ -2475,7 +2489,8 @@ impl ListState {
             return false;
         };
         !self.sizes.items.contains_key(&last)
-            && self.item_at(last) < self.natural_offset() + self.viewport * (1.0 + OVERSCAN)
+            && self.item_at(last)
+                < self.natural_offset() + self.viewport * (1.0 + self.overscan_viewports)
     }
 
     /// The platform is about to scroll to `offset` (a command): the window
@@ -2618,39 +2633,43 @@ impl ListState {
     /// The span of content (main axis, content coordinates) whose items
     /// are rendered: the viewport and the overscan around it.
     pub(super) fn render_window(&self) -> (f32, f32) {
-        let overscan = self.viewport * OVERSCAN;
+        let overscan = self.viewport * self.overscan_viewports;
         (
             self.offset - overscan,
             self.offset + self.viewport + overscan,
         )
     }
 
-    /// The natural span whose items are bound with the viewport at `at`:
-    /// the viewport and the overscan on each side. Near an end, the part of
-    /// the overscan the items leave empty there (the list's start, a
-    /// header) goes to the other side, at most the window's own length: the
-    /// list keeps about as many cells wherever it is, so scrolling away from
-    /// an end binds cells made in the idle frames before it rather than
-    /// making new ones as it goes.
-    fn item_window(&self, at: f32) -> (f32, f32) {
-        let overscan = self.viewport * OVERSCAN;
+    /// The items to bind with the viewport at natural offset `at`.
+    fn window_items(&self, at: f32) -> Option<(u32, u32)> {
+        let overscan = self.viewport * self.overscan_viewports;
         let (start, end) = (at - overscan, at + self.viewport + overscan);
-        // In a page, the window is where the page's viewport meets the
-        // list: what lies outside the list is the page's, not empty.
-        if self.parent {
-            return (start, end);
-        }
         let body = self.blocks().body;
-        // Past the items altogether (an offset the content shrank under,
-        // not yet clamped), the window binds nothing there: moving the
-        // overscan back would bind rows far from the viewport.
-        if end < body || start > body + self.items_len() {
-            return (start, end);
+        let body_end = body + self.items_len();
+        if self.overscan_viewports == 0.0 {
+            // A header or footer can fill the viewport. An item just touching
+            // its edge has no visible area.
+            if start >= body_end || end <= body {
+                return None;
+            }
+            return self.items_in(start, end.next_down());
         }
-        let length = end - start;
-        let before = (body - start).clamp(0.0, length);
-        let after = (end - (body + self.items_len())).clamp(0.0, length);
-        (start - after, end + before)
+        // In a page, what lies outside the list belongs to its parent.
+        // A window beyond a shrunken body also stays where it is.
+        if self.parent || end < body || start > body_end {
+            return self.items_in(start, end);
+        }
+        // The default keeps a full window's worth of rows ready even when a
+        // header or footer fills the viewport. A reduced buffer transfers only
+        // its unused overscan to the other side.
+        let transferable = if self.overscan_viewports == 1.0 {
+            end - start
+        } else {
+            overscan
+        };
+        let before = (body - start).clamp(0.0, transferable);
+        let after = (end - body_end).clamp(0.0, transferable);
+        self.items_in(start - after, end + before)
     }
 
     /// The sticky item currently pinned to the viewport's start (or its
@@ -2732,8 +2751,7 @@ impl ListState {
             return Edges::default();
         }
         let at = self.natural_offset();
-        let (start, end) = self.item_window(at);
-        let range = self.items_in(start, end);
+        let range = self.window_items(at);
         let sticky = self.active_sticky();
         // And the one before it: scrolled back, it shows at once, pushed by
         // the pinned one, before a round of binding could render it.
@@ -2877,7 +2895,7 @@ impl ListState {
     fn urgent_span(&self, at: f32) -> (f32, f32) {
         let step = self.lead.abs();
         let ahead = if step <= self.viewport {
-            (URGENT_STEPS * step).min(self.viewport * OVERSCAN)
+            (URGENT_STEPS * step).min(self.viewport * self.overscan_viewports)
         } else {
             0.0
         };
@@ -2982,8 +3000,7 @@ impl ListState {
         if self.count == 0 || self.viewport <= 0.0 {
             return None;
         }
-        let (start, end) = self.item_window(self.natural_offset());
-        let (first, last) = self.items_in(start, end)?;
+        let (first, last) = self.window_items(self.natural_offset())?;
         let (first_row, last_row) = (self.row_of(first), self.row_of(last));
         let rows = self.row_of(self.count - 1) + 1;
         let ahead = PREFETCH_LOOKAHEAD;
@@ -3095,6 +3112,44 @@ mod tests {
     }
 
     #[test]
+    fn dense_table_overscan_at_end() {
+        for (overscan, expected_rows) in [(1.0, 300), (0.25, 191), (0.0, 127)] {
+            let mut l = list(300, 26.0, 3300.0);
+            l.set_overscan(overscan);
+            l.offset = 300.0 * 26.0 - l.viewport;
+            let mut binds = Vec::new();
+            l.update_window(&mut binds);
+            assert_eq!(l.slots.len(), expected_rows);
+            assert_eq!(binds.len(), expected_rows);
+            assert_eq!(binds.last().map(|entry| entry.1), Some(299));
+        }
+    }
+
+    #[test]
+    fn overscan_changes_reuse_slots_and_bound_the_urgent_lead() {
+        let mut l = list(1000, 50.0, 400.0);
+        l.offset = 2000.0;
+        let mut binds = Vec::new();
+        l.update_window(&mut binds);
+        let slots = l.slots.len();
+        assert!(l.set_overscan(0.25));
+        l.update_window(&mut binds);
+        assert_eq!(l.render_window(), (1900.0, 2500.0));
+        assert_eq!(l.by_index.len(), 13);
+        l.lead = 50.0;
+        assert_eq!(l.urgent_span(l.offset), (2000.0, 2500.0));
+        for invalid in [-0.1, 1.1, f32::NAN, f32::INFINITY] {
+            assert!(!l.set_overscan(invalid));
+        }
+        assert!(!l.set_overscan(0.25));
+        assert!(!l.dirty);
+        assert!(l.set_overscan(1.0));
+        l.update_window(&mut binds);
+        assert_eq!(l.by_index.len(), slots);
+        assert_eq!(l.slots.len(), slots);
+    }
+
+    #[test]
     fn window_covers_viewport_plus_overscan() {
         let mut l = list(1000, 50.0, 400.0);
         let mut binds = Vec::new();
@@ -3161,6 +3216,39 @@ mod tests {
             l.update_window(&mut binds);
             assert!(l.slots.len() <= 26, "{offset}: {}", l.slots.len());
         }
+    }
+
+    #[test]
+    fn reduced_overscan_folds_only_the_buffer_past_a_header_or_footer() {
+        let mut l = list(100, 40.0, 400.0);
+        l.add_slot_cell(CellSlot::Header, 8);
+        l.measured_extra(ExtraKind::Header, 400.0);
+        l.add_slot_cell(CellSlot::Footer, 10);
+        l.measured_extra(ExtraKind::Footer, 400.0);
+        let mut binds = Vec::new();
+        for (ratio, header, footer) in [
+            (0.0, None, None),
+            (0.25, Some((0, 5)), Some((95, 99))),
+            (1.0, Some((0, 30)), Some((70, 99))),
+        ] {
+            l.set_overscan(ratio);
+            for (offset, expected) in [(0.0, header), (4400.0, footer)] {
+                l.offset = offset;
+                binds.clear();
+                l.update_window(&mut binds);
+                let first_last = l
+                    .by_index
+                    .keys()
+                    .min()
+                    .copied()
+                    .zip(l.by_index.keys().max().copied());
+                assert_eq!(first_last, expected, "overscan={ratio}, offset={offset}");
+            }
+        }
+        l.set_overscan(0.0);
+        // Forty points of one row show beside each extra.
+        assert_eq!(l.window_items(40.0), Some((0, 0)));
+        assert_eq!(l.window_items(4360.0), Some((99, 99)));
     }
 
     /// Content that shrank under the offset (a footer giving way to a new
@@ -4059,10 +4147,7 @@ mod tests {
 
     #[test]
     fn prefetch_reports_the_rows_ahead_in_the_direction_of_travel_once() {
-        let window = |l: &ListState| {
-            let (start, end) = l.item_window(l.natural_offset());
-            l.items_in(start, end).unwrap()
-        };
+        let window = |l: &ListState| l.window_items(l.natural_offset()).unwrap();
         let reported = |l: &mut ListState| l.prefetch().into_iter().flatten().collect::<Vec<_>>();
         let mut l = list(200, 50.0, 400.0);
         let mut binds = Vec::new();

@@ -189,6 +189,7 @@ list(move || lines.with(Vec::len), move |at| {
 | `each` | `list(count, ..)` | `readonly T[]` | | 条目；在 Rust 中是行数。 |
 | `children` | `list(.., row)` | `(item: () => T, index: () => number) => JSX.Element` | | 渲染一个单元格；每个单元格调用一次，见[复用](#复用是如何工作的)。 |
 | `estimatedItemSize` | `.estimated_item_size(px(..))` | `number` | `50` | 尚未测量的行的尺寸，单位为点。 |
+| `overscan` | `.overscan(0.25)` | `number` | `1` | 每侧额外渲染的距离，单位为视口长度，范围为 0 到 1。密集列表可在挂载时设为 `0.25`，减少屏外行数。缓冲越小，快速滚动时绑定新行的时间越短。挂载后调小此值时，已创建的单元格会保留以供复用。 |
 | `horizontal` | `.horizontal()` | `boolean` | `false` | 横向滚动。 |
 | `viewport` | `.viewport(ListViewport::..)` | `"own" \| "parent"` | `"own"` | `"own"`：列表在自己的滚动视图中滚动。`"parent"`：列表以完整长度排在外层滚动视图中，随页面其他内容一起滚动（见[页面中的列表](#页面中的列表viewportparent)）。在列表创建时确定。 |
 | `numColumns` | `.columns(n)` | `number` | `1` | 每行的条目数（纵向列表）。 |

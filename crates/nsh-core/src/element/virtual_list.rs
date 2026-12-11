@@ -52,6 +52,12 @@ pub trait ListLayout: Sized {
         self.layout(size, |c, size: Points| c.estimated = Some(size.0))
     }
 
+    /// Extra distance to render on each side, as a fraction of the viewport (0 to 1, default 1).
+    /// A smaller fraction binds fewer offscreen rows but leaves less room for a fast scroll.
+    fn overscan(self, viewports: impl IntoReactive<f32>) -> Self {
+        self.layout(viewports, |c, value| c.overscan = Some(value))
+    }
+
     /// Rows side by side (vertical lists).
     fn columns(self, columns: impl IntoReactive<u32>) -> Self {
         self.layout(columns, |c, columns| c.columns = Some(columns.max(1)))

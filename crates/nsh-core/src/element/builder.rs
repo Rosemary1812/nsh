@@ -637,6 +637,7 @@ impl fmt::Debug for Position {
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct ListConfig {
     pub(crate) estimated: Option<f32>,
+    pub(crate) overscan: Option<f32>,
     pub(crate) columns: Option<u32>,
     pub(crate) horizontal: Option<bool>,
     pub(crate) inverted: Option<bool>,
@@ -655,6 +656,9 @@ impl ListConfig {
             out.push(Prop::EstimatedItemSize(Points(
                 self.estimated.unwrap_or(50.0),
             )));
+        }
+        if self.overscan != old.overscan {
+            out.push(Prop::Overscan(self.overscan.unwrap_or(1.0)));
         }
         if self.columns != old.columns {
             out.push(Prop::Columns(self.columns.unwrap_or(1)));

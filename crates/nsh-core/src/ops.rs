@@ -3809,6 +3809,9 @@ pub enum Prop {
     /// 50).
     #[prop(js = "estimatedItemSize", default = Points(50.0), on = LIST)]
     EstimatedItemSize(Points),
+    /// Extra distance to render on each side, as a fraction of the viewport (0 to 1, default 1).
+    #[prop(js = "overscan", default = 1.0, on = LIST)]
+    Overscan(f32),
     /// The recycling slot (or the role) of a list cell, set once by the
     /// runtime.
     #[prop(js = "slot", with = crate::js::host_values::slot, internal)]

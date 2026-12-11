@@ -594,3 +594,9 @@ scroll scroll:text:"Row 0" 0 300
 absent Reports: 1
 absent Prefetch: 16-21
 covers [events] onPrefetch
+# props-list-overscan
+tap id:case-props-list-overscan
+expect First prefetched: 8
+tap id:reset-overscan
+expect First prefetched: 16
+covers [props] overscan

@@ -8115,6 +8115,13 @@ impl<M: TextEngine> Core<M> {
                     list.set_count(count);
                 }
             }
+            Prop::Overscan(viewports) => {
+                if let Some(list) = node.list.as_mut()
+                    && list.set_overscan(viewports)
+                {
+                    list.unrequest(&take_queued_binds(&mut self.list_binds, node.id));
+                }
+            }
             Prop::EstimatedItemSize(size) => {
                 if let Some(list) = node.list.as_mut() {
                     list.set_estimated(size.0);

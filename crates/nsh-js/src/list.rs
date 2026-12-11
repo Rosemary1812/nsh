@@ -51,6 +51,7 @@ const FORWARDED: &[&str] = &[
     "scrollValue",
     "keyboardDismissMode",
     "numColumns",
+    "overscan",
     "inverted",
     "alignment",
     "maintainVisibleContentPosition",
