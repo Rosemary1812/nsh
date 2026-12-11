@@ -2916,6 +2916,15 @@ impl Interactive for View {}
 impl ParentElement for View {}
 
 impl View {
+    /// A pointer went down outside this view and its logical descendants,
+    /// including overlays. The listener receives the position in the root view.
+    pub fn on_press_outside<M>(self, listener: impl IntoListener<crate::Point<Points>, M>) -> Self {
+        self.on(
+            EventKind::PressOutside,
+            events::typed(listener.into_listener(), events::page_point),
+        )
+    }
+
     /// Its frame follows the element carrying `target` (a tab list's
     /// indicator on the selected tab): along the main axis of its parent
     /// (vertical in a flex column, else horizontal) it spans that element's

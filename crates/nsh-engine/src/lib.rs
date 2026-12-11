@@ -1913,6 +1913,7 @@ enum Message {
     PressBeyondRootOf(NodeId, nsh_core::Point<Points>),
     /// A press on a view's native content ([`EngineControl::press_on_native`]).
     PressOnNative(NodeId, nsh_core::Point<Points>),
+    SecondaryPressOnView(NodeId, nsh_core::Point<Points>),
     ScreenHeader(NodeId, Option<Points>),
     /// A display frame, stamped with when it began ([`EngineControl::frame`]).
     Frame(Instant),
@@ -2290,6 +2291,12 @@ impl EngineControl {
     /// ([`nsh_core::Core::presses_on_native`]).
     pub fn press_on_native(&self, id: NodeId, page: nsh_core::Point<Points>) {
         let _ = self.tx.send(Message::PressOnNative(id, page));
+    }
+
+    /// Reports a secondary press to in-flow observers using the view the
+    /// pointer hit, before the platform chooses the recipient of its menu.
+    pub fn secondary_press_on_view(&self, id: NodeId, page: nsh_core::Point<Points>) {
+        let _ = self.tx.send(Message::SecondaryPressOnView(id, page));
     }
 
     /// The platform measured where the content of screen `id` starts below
@@ -5670,6 +5677,10 @@ fn handle<M: TextEngine>(script: Option<&Script>, state: &mut State<M>, message:
         }
         Message::PressOnNative(id, page) => {
             let pressed = state.core.presses_on_native(id, page);
+            press_outside(script, &mut state.core, pressed);
+        }
+        Message::SecondaryPressOnView(id, page) => {
+            let pressed = state.core.secondary_press_on_view(id, page);
             press_outside(script, &mut state.core, pressed);
         }
         Message::ScreenHeader(id, height) => state.core.set_screen_header(id, height),

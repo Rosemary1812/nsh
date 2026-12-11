@@ -932,6 +932,14 @@ fn context_menu(surface: &Rc<Surface>, x: f32, y: f32, state: gdk::ModifierType)
     };
     let views = chain(&hit.view);
     let hops: Vec<_> = views.iter().map(|v| context_menu_hop(&v.state())).collect();
+    if views
+        .iter()
+        .any(|v| v.state().events.contains(EventKind::Touch))
+    {
+        surface.control(|c| {
+            c.secondary_press_on_view(hit.view.state().id, point(Points(x), Points(y)))
+        });
+    }
     match input::context_menu_target(&hops) {
         Some(ContextMenuTarget::Listener(i)) => {
             let v = &views[i];

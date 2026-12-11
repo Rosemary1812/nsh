@@ -1369,6 +1369,12 @@ fn context_menu(surface: &Surface, x: f32, y: f32, flags: NSEventModifierFlags) 
     };
     let views = chain(&hit.view);
     let hops: Vec<_> = views.iter().map(|v| context_menu_hop(&v.state())).collect();
+    if views
+        .iter()
+        .any(|v| v.state().events.contains(EventKind::Touch))
+    {
+        surface.control(|c| c.secondary_press_on_view(hit.view.id(), point(Points(x), Points(y))));
+    }
     let target = input::context_menu_target(&hops);
     if hit.native.is_none() && !matches!(target, Some(ContextMenuTarget::Dismiss(_))) {
         let (lx, ly) = local(surface, &hit.view, x, y);
@@ -3775,8 +3781,12 @@ pub(crate) fn install(surface: &Rc<Surface>) {
         }
         event.as_ptr()
     });
-    let mask =
-        NSEventMask::LeftMouseDown | NSEventMask::LeftMouseDragged | NSEventMask::LeftMouseUp;
+    // A hosted text field gets its secondary click directly from AppKit,
+    // bypassing the root's rightMouseDown: while it shows its edit menu.
+    let mask = NSEventMask::LeftMouseDown
+        | NSEventMask::LeftMouseDragged
+        | NSEventMask::LeftMouseUp
+        | NSEventMask::RightMouseDown;
     // SAFETY: the block returns the event unmodified; the monitor is removed
     // when the surface's input drops.
     *monitor.borrow_mut() =
@@ -3844,7 +3854,7 @@ fn hosted_mouse(surface: &Rc<Surface>, raw: &NSEvent) {
         return;
     }
     match e.r#type() {
-        NSEventType::LeftMouseDown => {
+        NSEventType::LeftMouseDown | NSEventType::RightMouseDown => {
             if crate::window::is_blocked(surface, window_root.as_ref()) {
                 return;
             }
@@ -3852,12 +3862,16 @@ fn hosted_mouse(surface: &Rc<Surface>, raw: &NSEvent) {
             let p = crate::popup::event_point(&root, e)
                 .unwrap_or_else(|| root.ns().convertPoint_fromView(e.locationInWindow(), None));
             if native_at(&root, p.x as f32, p.y as f32).is_none() {
-                surface.input.hosted_left_down.set(false);
+                if e.r#type() == NSEventType::LeftMouseDown {
+                    surface.input.hosted_left_down.set(false);
+                }
                 return;
             }
             surface.input.hosted_last.set(Some(MouseMark::of(raw)));
-            let tracks_left = !e.modifierFlags().contains(NSEventModifierFlags::Control);
-            surface.input.hosted_left_down.set(tracks_left);
+            if e.r#type() == NSEventType::LeftMouseDown {
+                let tracks_left = !e.modifierFlags().contains(NSEventModifierFlags::Control);
+                surface.input.hosted_left_down.set(tracks_left);
+            }
             enter(surface, window_root);
             surface.measure(false, || event(surface, e));
         }

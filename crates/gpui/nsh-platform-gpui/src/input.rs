@@ -1076,9 +1076,18 @@ pub(crate) fn show_context_menu(surface: &Rc<Surface>, view: &NshView) -> bool {
 /// unless a text field or selectable text is nearer: that shows its edit
 /// menu.
 fn context_menu(surface: &Rc<Surface>, x: f32, y: f32, modifiers: Modifiers) {
-    let Some(hit) = pick(&surface.input_root(), x, y, true) else {
+    let root = surface.input_root();
+    let Some(hit) = pick(&root, x, y, true) else {
         return;
     };
+    if root.state().events.contains(EventKind::Touch) {
+        surface.control(|c| {
+            c.secondary_press_on_view(
+                hit.view.id(),
+                nsh_core::geometry::point(Points(x), Points(y)),
+            )
+        });
+    }
     let area = crate::selectable_view::area_of(&hit.view);
     let mut view = Some(hit.view);
     while let Some(v) = view {

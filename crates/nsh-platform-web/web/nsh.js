@@ -12913,7 +12913,7 @@ class Player {
     const points = [];
     for (const [id, p] of this.pointers) {
       if (!p.touchPath.length) continue;
-      const target = p.touchPath[0];
+      const target = p.touchTarget;
       const view = this.view(target);
       const [left, top] = view ? this.corner(view, p.layer) : [0, 0];
       points.push({
@@ -13057,7 +13057,16 @@ class Player {
     // fires no hover move (`modifiersChanged`).
     if (e.pointerType === "mouse") this.hoverButtons = e.buttons;
     Player.active = this;
-    if (e.button > 0) return;
+    if (e.button > 0) {
+      if (e.button === 2 && e.pointerType === "mouse") {
+        const hit = this.viewOf(e.target);
+        if (hit && this.ancestors(hit).some((el) => el._events?.has("onTouch"))) {
+          const [x, y] = this.point(e, this.windowLayer(e.target));
+          this.call((w) => w.nsh_secondary_press_on_view(hit._id, x, y));
+        }
+      }
+      return;
+    }
     // A click with a modifier key on a link is the browser's, as a middle
     // click is: it opens the link in a new tab or window (the click
     // listener of `installInput` leaves it to the browser), so the link
@@ -13105,6 +13114,7 @@ class Player {
       pointerType: e.pointerType,
       pressure: e.pressure, tiltX: e.tiltX || 0, tiltY: e.tiltY || 0,
       ...penButtons(e),
+      touchTarget: target._id,
       touchPath: chain.filter((v) => v._events.has("onTouch")).map((v) => v._id),
       // A text field takes its own presses (the caret, a selection, the
       // focus), on it or on the padding around it: its input hears them as

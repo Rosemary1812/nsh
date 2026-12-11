@@ -1345,6 +1345,12 @@ pub(crate) fn context_menu(surface: &Rc<Surface>, x: f32, y: f32, modifiers: Mod
             }
         })
         .collect();
+    if views
+        .iter()
+        .any(|v| v.state().events.contains(EventKind::Touch))
+    {
+        surface.control(|c| c.secondary_press_on_view(views[0].id(), point(Points(x), Points(y))));
+    }
     match nsh_core::input::context_menu_target(&hops) {
         Some(nsh_core::input::ContextMenuTarget::Listener(i)) => {
             let v = &views[i];

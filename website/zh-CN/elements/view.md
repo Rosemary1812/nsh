@@ -152,6 +152,7 @@ view()
 | 事件 | Rust | 载荷 | 触发时机 |
 |---|---|---|---|
 | `onPress` | `.on_press` | `PressEvent`（Rust 中无） | 在视图内完成一次点击。 |
+| `onPressOutside` | `.on_press_outside` | `{ pagePosition: Point }`（Rust 中为 `&Point<Points>`） | 指针在同一根视图内的其他位置按下。子视图及其浮层即使绘制在视图边界之外，也算作内部。右键按下时仍可打开原有的上下文菜单。 |
 | `onLongPress` | `.on_long_press` | `PressEvent`（Rust 中无） | 手指按住达到 `delayLongPress`（500 ms）。 |
 | `onPressDown` / `onPressUp` | `.on_press_down` / `.on_press_up` | `PressEvent`（Rust 中无） | 手指按下 / 抬起或移出。 |
 | `onFocusIn` / `onFocusOut` | `ElementRef::on_focus_in` / `on_focus_out` | 无 | 键盘焦点从外部进入视图（落到它或其内部的视图上）/ 离开到外部的视图或不再有焦点；在内部视图之间移动不算再次进入。面板可借此记下焦点位置，之后用 `ref.focus()` 放回。 |

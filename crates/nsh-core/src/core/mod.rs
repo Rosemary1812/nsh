@@ -1182,6 +1182,11 @@ impl Node {
         {
             events.set(EventKind::PressOutside, false);
         }
+        // Only an overlay and its host use this mounted bit to decide whether
+        // the platform should consume a secondary click.
+        if !self.is_overlay() {
+            events.set(EventKind::PressOutside, false);
+        }
         if self.overlay_watched != 0 {
             events.set(EventKind::Touch, true);
         }
@@ -3947,6 +3952,13 @@ impl<M: TextEngine> Core<M> {
                     let relink = node.inline && (pressable(before) || pressable(node.events));
                     let overlay_listeners = node.is_overlay()
                         && matches!(event, EventKind::PressOutside | EventKind::Cancel);
+                    if event == EventKind::PressOutside && node.kind != Kind::Overlay {
+                        if enabled {
+                            self.overlay_state.press_views.push(key);
+                        } else {
+                            self.overlay_state.press_views.retain(|&k| k != key);
+                        }
+                    }
                     self.mark(key, dirty::EVENTS);
                     if overlay_listeners {
                         self.dirty_overlay_watch();
@@ -4842,6 +4854,7 @@ impl<M: TextEngine> Core<M> {
             self.sync_hidden_modals();
         }
         self.sync_overlays();
+        self.sync_view_press_roots();
         if std::mem::take(&mut self.key_ancestry_dirty) {
             self.sync_key_parents();
             self.sync_key_contents();
@@ -10298,6 +10311,12 @@ impl<M: TextEngine> Core<M> {
         {
             self.forget_outer(key);
             self.parent_lists.retain(|&k| k != key);
+        }
+        if self.nodes[key as usize]
+            .events
+            .contains(EventKind::PressOutside)
+        {
+            self.overlay_state.press_views.retain(|&k| k != key);
         }
         let watched_bits = self.nodes[key as usize].overlay_watched;
         if watched_bits & (overlay::watch::PRESS | overlay::watch::HOST) != 0 {

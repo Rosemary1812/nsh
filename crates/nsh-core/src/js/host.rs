@@ -1146,9 +1146,9 @@ pub const EVENTS: &[(EventKind, u32, &str, &str)] = &[
     ),
     (
         EventKind::PressOutside,
-        on::OVERLAY,
+        on::VIEW | on::OVERLAY,
         "(e: { pagePosition: Point }) => void",
-        "A press went down outside the overlay, its anchor and the overlays inside it (where, in the root view). Closing is the app's: leave the overlay out.",
+        "A press went down outside this view and its logical descendants, including overlays. An overlay also excludes its anchor. The position is in the root view.",
     ),
     (
         EventKind::Cancel,

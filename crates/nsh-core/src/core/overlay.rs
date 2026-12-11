@@ -78,6 +78,8 @@ use crate::{
 pub(super) mod watch {
     /// Touches, for an overlay's `onPressOutside`.
     pub(in crate::core) const PRESS: u8 = 1;
+    /// Root views listening to touches for in-flow press observers.
+    pub(in crate::core) const IN_FLOW: u8 = 8;
     /// The pointer coming and going and touches, for a hint.
     pub(in crate::core) const HINT: u8 = 2;
     /// A root view an overlay watching presses is shown in: its platform
@@ -270,6 +272,12 @@ pub(super) struct Overlays {
     /// them (their anchors and root views), checked by id (keys are
     /// reused).
     pub(super) watched: Vec<(Key, NodeId)>,
+    /// Views with an outside-press listener. A detached view stays registered
+    /// until released and starts observing again when attached.
+    pub(super) press_views: Vec<Key>,
+    /// Roots currently listening for these views, with ids to guard slab reuse.
+    view_press_roots: Vec<(Key, NodeId)>,
+    view_press_scratch: Vec<(Key, NodeId)>,
     /// The root views overlays watching presses are shown in.
     pub(super) hosts: Vec<(Key, NodeId)>,
     /// The windows (root nodes) showing an overlay that listens to
@@ -2347,6 +2355,96 @@ impl<M: TextEngine> Core<M> {
         true
     }
 
+    fn press_view_host(&self, key: Key) -> Option<Key> {
+        let node = &self.nodes[key as usize];
+        if node.is_overlay()
+            || !node.created
+            || node.layout.is_some_and(|l| self.layout.displays_none(l))
+        {
+            return None;
+        }
+        self.overlay_host(key)
+    }
+
+    pub(super) fn sync_view_press_roots(&mut self) {
+        if self.overlay_state.press_views.is_empty()
+            && self.overlay_state.view_press_roots.is_empty()
+        {
+            return;
+        }
+        let mut roots = std::mem::take(&mut self.overlay_state.view_press_scratch);
+        roots.clear();
+        for &key in &self.overlay_state.press_views {
+            if let Some(host) = self.press_view_host(key) {
+                let root = (host, self.nodes[host as usize].id);
+                if !roots.contains(&root) {
+                    roots.push(root);
+                }
+            }
+        }
+        roots.sort_unstable();
+        let old = std::mem::take(&mut self.overlay_state.view_press_roots);
+        self.rewatch(&old, &roots, watch::IN_FLOW);
+        self.overlay_state.view_press_roots = roots;
+        self.overlay_state.view_press_scratch = old;
+    }
+
+    /// Reports to in-flow observers using the original hit, even if a secondary
+    /// click opens a context menu on an ancestor or in a native text field.
+    pub fn secondary_press_on_view(
+        &self,
+        target: NodeId,
+        page: Point<Points>,
+    ) -> Vec<(NodeId, EventPayload)> {
+        self.view_presses_outside(Some(target), None, page)
+    }
+
+    fn view_presses_outside(
+        &self,
+        target: Option<NodeId>,
+        root: Option<NodeId>,
+        page: Point<Points>,
+    ) -> Vec<(NodeId, EventPayload)> {
+        if self.overlay_state.view_press_roots.is_empty() {
+            return Vec::new();
+        }
+        let hit = match target {
+            Some(id) => match self.key(id) {
+                Ok(key) => Some(key),
+                Err(_) => return Vec::new(),
+            },
+            None => None,
+        };
+        let host = root
+            .or_else(|| {
+                hit.and_then(|key| {
+                    let node = &self.nodes[key as usize];
+                    if key == self.root || node.kind == Kind::Modal {
+                        Some(node.id)
+                    } else {
+                        self.overlay_host(key)
+                            .map(|host| self.nodes[host as usize].id)
+                    }
+                })
+            })
+            .unwrap_or(ROOT_ID);
+        self.overlay_state
+            .press_views
+            .iter()
+            .filter_map(|&key| {
+                if self.press_view_host(key).map(|k| self.nodes[k as usize].id) != Some(host)
+                    || hit.is_some_and(|hit| self.is_ancestor(key, hit))
+                {
+                    return None;
+                }
+                Some((
+                    self.nodes[key as usize].id,
+                    EventPayload::Map(vec![("pagePosition", PayloadValue::Point(page))]),
+                ))
+            })
+            .collect()
+    }
+
     /// A touch on the surface: `onPressOutside` of the shown overlays
     /// watching presses that a finger went down outside of.
     pub(super) fn overlay_touches(&mut self, touch: &TouchEvent) {
@@ -2356,11 +2454,18 @@ impl<M: TextEngine> Core<M> {
         if !self.overlay_state.hinting.is_empty() {
             self.hint_touches(touch);
         }
-        if self.overlay_state.watched.is_empty() {
+        if self.overlay_state.watched.is_empty() && self.overlay_state.view_press_roots.is_empty() {
             return;
         }
         for point in touch.points.iter().filter(|p| p.changed) {
             self.press_outside(point.page, &point.path);
+            for (id, payload) in self.view_presses_outside(Some(point.target), None, point.page) {
+                self.events.push(crate::element::JsEvent::Event(
+                    id,
+                    EventKind::PressOutside,
+                    payload,
+                ));
+            }
         }
     }
 
@@ -2416,10 +2521,11 @@ impl<M: TextEngine> Core<M> {
         id: NodeId,
         page: Point<Points>,
     ) -> Vec<(NodeId, EventPayload)> {
-        if self.overlay_state.watched.is_empty() {
-            return Vec::new();
+        let mut pressed = self.view_presses_outside(Some(id), None, page);
+        if !self.overlay_state.watched.is_empty() {
+            pressed.extend(self.presses_on(id, page));
         }
-        self.presses_on(id, page)
+        pressed
     }
 
     /// The `onPressOutside` events of a press at `page` on `id` and its
@@ -2446,10 +2552,11 @@ impl<M: TextEngine> Core<M> {
     /// Returns those events (each overlay and its payload) for the caller
     /// to hand out, as [`Core::context_menu_presses_outside`].
     pub fn presses_beyond_root(&mut self, page: Point<Points>) -> Vec<(NodeId, EventPayload)> {
-        if self.overlay_state.watched.is_empty() {
-            return Vec::new();
+        let mut pressed = self.view_presses_outside(None, None, page);
+        if !self.overlay_state.watched.is_empty() {
+            pressed.extend(self.presses_outside(page, &[], None));
         }
-        self.presses_outside(page, &[], None)
+        pressed
     }
 
     /// A press beyond root view `root`, at `page` in its coordinates, as
@@ -2463,10 +2570,11 @@ impl<M: TextEngine> Core<M> {
         root: NodeId,
         page: Point<Points>,
     ) -> Vec<(NodeId, EventPayload)> {
-        if self.overlay_state.watched.is_empty() {
-            return Vec::new();
+        let mut pressed = self.view_presses_outside(None, Some(root), page);
+        if !self.overlay_state.watched.is_empty() {
+            pressed.extend(self.presses_outside(page, &[], Some(root)));
         }
-        self.presses_outside(page, &[], Some(root))
+        pressed
     }
 
     /// The `onPressOutside` events of a press at `page` on the views of
@@ -2499,6 +2607,16 @@ impl<M: TextEngine> Core<M> {
     /// [`Self::press_outside`], with `root` only for the overlays shown in
     /// that root view.
     fn press_outside_in(&mut self, page: Point<Points>, path: &[NodeId], root: Option<NodeId>) {
+        // A touch path begins in the window that received the press, even
+        // when the only native listener there is the window root. Dialogs
+        // in that window retain the overlay's usual dismissal behavior.
+        let window = (!self.window_ids.is_empty())
+            .then(|| {
+                path.first()
+                    .and_then(|id| self.key(*id).ok())
+                    .map(|k| self.key_window(k))
+            })
+            .flatten();
         for i in 0..self.overlay_state.shown_overlays.len() {
             let key = self.overlay_state.shown_overlays[i];
             let node = &self.nodes[key as usize];
@@ -2511,7 +2629,9 @@ impl<M: TextEngine> Core<M> {
             {
                 continue;
             }
-            if root.is_some_and(|root| state.host != Some(root)) {
+            if root.is_some_and(|root| state.host != Some(root))
+                || window.is_some_and(|window| self.window_of(key) != window)
+            {
                 continue;
             }
             let id = node.id;

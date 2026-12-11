@@ -534,3 +534,51 @@ test('a view takes presses in its hit slop, outside its parent and under the vie
     assert.equal(html.match(/data-result="([^"]*)"/)?.[1], 'passed');
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
+
+test('outside-press observers get the original touch target when only the root listens', { skip: !chromium }, async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'nsh-outside-press-'));
+  try {
+    const source = await readFile(new URL('./nsh.js', import.meta.url), 'utf8');
+    const module = 'data:text/javascript;base64,' + Buffer.from(source + '\nexport { Player };').toString('base64');
+    await writeFile(join(dir, 'index.html'), `<!doctype html><style>body { margin: 0 } #app { width: 300px; height: 180px }</style>
+    <div id="app"></div><script type="module">
+      import { Player } from '${module}';
+      try {
+        const p = new Player(document.querySelector('#app'), { history: false });
+        p.reset();
+        const touches = [];
+        const secondary = [];
+        p.wasm = { nsh_touch: (json) => touches.push(JSON.parse(json)), nsh_secondary_press_on_view: (id) => secondary.push(id) };
+        p.withStrings = ([json], f) => f(json, json.length);
+        p.call = (f) => f(p.wasm);
+        p.event = () => {};
+        p.installInput();
+        p.root._events.add('onTouch');
+        for (const [id, tag, parent, x] of [[2, 'view', p.root._id, 10], [4, 'text', 2, 12], [6, 'view', p.root._id, 180]]) {
+          p.op_c(['c', id, tag]);
+          p.op_i(['i', parent, id, null]);
+          p.op_f(['f', id, x, 0, 80, 40]);
+        }
+        for (const pointerType of ['touch', 'mouse']) {
+          for (const id of [4, 6]) {
+            const view = p.view(id), box = view.getBoundingClientRect();
+            const event = { pointerType, pointerId: 1, isPrimary: true, button: 0,
+              clientX: box.left + 2, clientY: box.top + 3, bubbles: true, cancelable: true };
+            view.dispatchEvent(new PointerEvent('pointerdown', event));
+            view.dispatchEvent(new PointerEvent('pointerup', event));
+            const t = touches.filter((t) => t.phase === 0).at(-1).points[0];
+            if (t.target !== id || t.path.length !== 1 || t.path[0] !== p.root._id || t.x !== 2 || t.y !== 3)
+              throw Error('incorrect original hit or local coordinates: ' + JSON.stringify(t));
+            if (pointerType === 'mouse') view.dispatchEvent(new PointerEvent('pointerdown', { ...event, button: 2 }));
+          }
+        }
+        if (String(secondary) !== '4,6') throw Error('secondary hits: ' + secondary);
+        document.body.dataset.result = 'passed';
+      } catch (e) { document.body.dataset.result = 'failed: ' + e.message; }
+    </script>`);
+    const html = execFileSync(chromium, ['--headless', '--no-sandbox', '--disable-gpu', '--disable-dev-shm-usage',
+      '--user-data-dir=' + join(dir, 'profile'), '--dump-dom', pathToFileURL(join(dir, 'index.html')).href],
+      { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 60000, maxBuffer: 4 * 1024 * 1024 });
+    assert.equal(html.match(/data-result="([^"]*)"/)?.[1], 'passed');
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});

@@ -37085,6 +37085,80 @@ mod rust_windows {
     }
 
     #[test]
+    fn in_flow_observers_in_a_desktop_window_only_hear_that_window() {
+        let mut c = core();
+        c.set_environment(crate::element::Environment {
+            os: crate::platform::Os::MacOs,
+            ..Default::default()
+        });
+        c.mount_root(&Root::of::<WithNotes>());
+        let batch = c.commit().unwrap();
+        let [(notes, DesktopCommand::OpenWindow(_))] = &window_commands(&batch)[..] else {
+            panic!("the second window opens");
+        };
+        let notes = *notes;
+        add(&mut c, 700, Tag::View, notes, &[]);
+        add(&mut c, 702, Tag::Input, notes, &[]);
+        add(&mut c, 704, Tag::View, ROOT_ID, &[]);
+        apply(
+            &mut c,
+            vec![Op::Listen {
+                id: 700,
+                event: EventKind::PressOutside,
+                enabled: true,
+            }],
+        );
+        c.commit().unwrap();
+        let page = point(px(5.0), px(4.0));
+        assert_eq!(c.window_of(c.key(700).unwrap()), notes);
+        let pressed = c.secondary_press_on_view(702, page);
+        assert_eq!(pressed.len(), 1);
+        assert_eq!(pressed[0].0, 700);
+        assert!(c.secondary_press_on_view(704, page).is_empty());
+        assert_eq!(c.presses_beyond_root_of(notes, page).len(), 1);
+        assert!(c.presses_beyond_root_of(ROOT_ID, page).is_empty());
+        // An overlay in the main window must not hear a touch in the second
+        // window, even though its observer now has the second root listen.
+        add(&mut c, 706, Tag::Overlay, ROOT_ID, &[]);
+        apply(
+            &mut c,
+            vec![Op::Listen {
+                id: 706,
+                event: EventKind::PressOutside,
+                enabled: true,
+            }],
+        );
+        c.commit().unwrap();
+        js_events(&mut c);
+        for (target, root, expected) in [(702, notes, 700), (704, ROOT_ID, 706)] {
+            let EventPayload::Touch(mut touch) = touch_down(vec![root]) else {
+                unreachable!()
+            };
+            touch.points[0].target = target;
+            c.component_event(ROOT_ID, EventKind::Touch, &EventPayload::Touch(touch));
+            let outside: Vec<_> = js_events(&mut c)
+                .into_iter()
+                .filter_map(|(id, kind, _)| (kind == EventKind::PressOutside).then_some(id))
+                .collect();
+            assert_eq!(outside, [expected]);
+        }
+        assert_eq!(c.presses_on_native(702, page).len(), 1);
+        // The native hosts choose a field's menu from these mounted bits.
+        let hops = [702, notes].map(|id| {
+            let node = &c.nodes[c.key(id).unwrap() as usize];
+            crate::input::ContextMenuHop {
+                field: node.kind == Kind::Input,
+                press_outside: node.mounted_events().contains(EventKind::PressOutside),
+                ..Default::default()
+            }
+        });
+        assert_eq!(
+            crate::input::context_menu_target(&hops),
+            Some(crate::input::ContextMenuTarget::Field(0))
+        );
+    }
+
+    #[test]
     fn rust_open_window_finds_declared_windows_and_follows_capabilities() {
         use crate::element::desktop::open_window;
         // Off the desktops: nothing opens.
@@ -80669,4 +80743,161 @@ fn a_settled_edge_pin_does_not_follow_later_growth() {
             .any(|i| matches!(i, MountItem::ScrollBy { id: 2, .. })),
         "growth after the pin settled is not followed"
     );
+}
+
+#[test]
+fn issue_5374_in_flow_view_hears_only_outside_presses() {
+    let mut c = core();
+    add(&mut c, 2, Tag::View, ROOT_ID, &[]);
+    add(&mut c, 4, Tag::View, 2, &[]);
+    add(&mut c, 6, Tag::View, ROOT_ID, &[]);
+    add(&mut c, 8, Tag::Overlay, 2, &[]);
+    add(&mut c, 10, Tag::View, 8, &[]);
+    apply(
+        &mut c,
+        vec![Op::Listen {
+            id: 2,
+            event: EventKind::PressOutside,
+            enabled: true,
+        }],
+    );
+    c.commit().unwrap();
+    let page = point(px(3.0), px(7.0));
+    for (target, expected) in [(2, false), (4, false), (10, false), (6, true)] {
+        let deliveries = c.presses_on_native(target, page);
+        assert_eq!(
+            deliveries.iter().filter(|(id, _)| *id == 2).count(),
+            usize::from(expected),
+            "press on {target}"
+        );
+    }
+}
+
+#[test]
+fn in_flow_press_observers_follow_visibility_lifetime_and_root() {
+    let mut c = core();
+    add(&mut c, 2, Tag::View, ROOT_ID, &[]);
+    add(&mut c, 4, Tag::View, 2, &[]);
+    add(&mut c, 6, Tag::View, ROOT_ID, &[]);
+    add(&mut c, 8, Tag::Modal, ROOT_ID, &[]);
+    add(&mut c, 10, Tag::View, 8, &[]);
+    let listen = |enabled| Op::Listen {
+        id: 4,
+        event: EventKind::PressOutside,
+        enabled,
+    };
+    let page = point(px(7.0), px(8.0));
+    let heard = |c: &mut Core<FakeEngine>, target| {
+        c.secondary_press_on_view(target, page)
+            .iter()
+            .any(|(id, _)| *id == 4)
+    };
+    apply(&mut c, vec![listen(true)]);
+    c.commit().unwrap();
+    assert!(heard(&mut c, 6));
+    assert!(!heard(&mut c, 10));
+    assert!(!c.closes_on_press_outside(4));
+    assert!(
+        !c.nodes[c.root as usize]
+            .mounted_events()
+            .contains(EventKind::PressOutside)
+    );
+    assert!(
+        c.nodes[c.root as usize]
+            .mounted_events()
+            .contains(EventKind::Touch)
+    );
+    assert!(
+        !c.nodes[c.key(4).unwrap() as usize]
+            .mounted_events()
+            .contains(EventKind::PressOutside)
+    );
+    apply(
+        &mut c,
+        vec![style_op(2, &[("display", StyleValue::Str("none"))])],
+    );
+    c.commit().unwrap();
+    assert!(!heard(&mut c, 6));
+    apply(
+        &mut c,
+        vec![style_op(2, &[("display", StyleValue::Str("flex"))])],
+    );
+    c.commit().unwrap();
+    assert!(heard(&mut c, 6));
+    apply(
+        &mut c,
+        vec![Op::Remove {
+            parent: ROOT_ID,
+            child: 2,
+        }],
+    );
+    c.commit().unwrap();
+    assert!(!heard(&mut c, 6));
+    apply(
+        &mut c,
+        vec![Op::Insert {
+            parent: 8,
+            child: 2,
+            before: None,
+        }],
+    );
+    c.commit().unwrap();
+    assert!(!heard(&mut c, 6));
+    assert!(heard(&mut c, 10));
+    assert_eq!(c.presses_beyond_root_of(8, page).len(), 1);
+    assert!(c.presses_beyond_root_of(ROOT_ID, page).is_empty());
+    apply(&mut c, vec![listen(false)]);
+    c.commit().unwrap();
+    assert!(!heard(&mut c, 10));
+    apply(&mut c, vec![listen(true), Op::Release { id: 4 }]);
+    add(&mut c, 12, Tag::View, 2, &[]);
+    c.commit().unwrap();
+    assert!(c.secondary_press_on_view(10, page).is_empty());
+}
+
+#[test]
+fn in_flow_press_observers_use_the_hit_before_touch_or_context_menu_dispatch() {
+    let mut c = core();
+    add(&mut c, 2, Tag::View, ROOT_ID, &[]);
+    add(&mut c, 4, Tag::View, 2, &[]);
+    add(&mut c, 6, Tag::View, ROOT_ID, &[]);
+    add(&mut c, 8, Tag::Overlay, 2, &[]);
+    add(&mut c, 10, Tag::View, 8, &[]);
+    let listen = |id| Op::Listen {
+        id,
+        event: EventKind::PressOutside,
+        enabled: true,
+    };
+    apply(&mut c, vec![listen(2), listen(8)]);
+    c.commit().unwrap();
+    js_events(&mut c);
+    let menu = crate::ContextMenuEvent::new(
+        Default::default(),
+        Default::default(),
+        Default::default(),
+        Some(crate::PointerType::Mouse),
+    );
+    for (target, outside_view) in [(4, false), (10, false), (6, true)] {
+        let EventPayload::Touch(mut touch) = touch_down(vec![ROOT_ID]) else {
+            unreachable!()
+        };
+        touch.points[0].target = target;
+        c.component_event(ROOT_ID, EventKind::Touch, &EventPayload::Touch(touch));
+        let events = js_events(&mut c);
+        assert_eq!(
+            events
+                .iter()
+                .filter(|(id, kind, _)| *id == 2 && *kind == EventKind::PressOutside)
+                .count(),
+            usize::from(outside_view)
+        );
+        assert_eq!(
+            c.secondary_press_on_view(target, menu.page_position).len(),
+            usize::from(outside_view)
+        );
+    }
+    let dismiss = c.context_menu_presses_outside(6, &menu);
+    assert_eq!(dismiss.len(), 1);
+    assert_eq!(dismiss[0].0, 8);
+    assert!(c.closes_on_press_outside(8));
 }

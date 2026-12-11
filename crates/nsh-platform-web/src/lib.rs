@@ -2593,6 +2593,16 @@ pub extern "C" fn nsh_press_outside(x: f32, y: f32) -> f64 {
     })
 }
 
+/// A secondary pointer press on the original hit before the browser
+/// chooses the recipient of the context menu.
+#[unsafe(no_mangle)]
+pub extern "C" fn nsh_secondary_press_on_view(id: u32, x: f32, y: f32) -> f64 {
+    send(|app| {
+        app.control
+            .secondary_press_on_view(id, nsh_core::geometry::point(Points(x), Points(y)))
+    })
+}
+
 /// The platform presents root `id` (a screen or modal) at `width` ×
 /// `height`, with insets covered by system UI.
 #[unsafe(no_mangle)]

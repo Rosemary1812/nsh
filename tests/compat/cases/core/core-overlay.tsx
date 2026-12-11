@@ -12,10 +12,11 @@ function App() {
   const at = signal<"ref" | "point" | "box">("ref");
   const placed = signal("none");
   const pressed = signal("none");
+  const outsideView = signal(0);
   let anchor: ViewRef | undefined;
   return (
     <View style={{ flex: 1, paddingTop: 100, paddingLeft: 40 }}>
-      <View style={{ width: 100, height: 30, overflow: "hidden" }}>
+      <View onPressOutside={() => outsideView.set(outsideView() + 1)} style={{ width: 100, height: 30, overflow: "hidden" }}>
         <View ref={anchor} testID="anchor" style={{ width: 60, height: 20 }} />
         <If when={open()}>
           <Overlay
@@ -48,6 +49,7 @@ function App() {
       </View>
       <Text>{placed()}</Text>
       <Text>{pressed()}</Text>
+      <Text>Outside view {outsideView()}</Text>
     </View>
   );
 }

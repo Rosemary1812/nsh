@@ -50,6 +50,7 @@ impl Headless {
             .ok_or_else(|| format!("`{selector}` is not on screen"))?
             .center();
         self.activate_window_of(target);
+        self.engine.control().secondary_press_on_view(target, at);
         let to = if self.right_clicks_as_desktops() {
             self.screen.right_click_target(target)
         } else {

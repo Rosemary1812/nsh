@@ -170,6 +170,7 @@ view()
 | Event | Rust | Payload | When |
 |---|---|---|---|
 | `onPress` | `.on_press` | `PressEvent` (none in Rust) | A tap ended inside the view. |
+| `onPressOutside` | `.on_press_outside` | `{ pagePosition: Point }` (Rust: `&Point<Points>`) | A pointer went down elsewhere in this root view. Children and their overlays count as inside, even when drawn outside the view’s bounds. A secondary click can also open its usual context menu. |
 | `onLongPress` | `.on_long_press` | `PressEvent` (none in Rust) | The finger stayed down for `delayLongPress` (500 ms). |
 | `onPressDown` / `onPressUp` | `.on_press_down` / `.on_press_up` | `PressEvent` (none in Rust) | A finger went down / lifted or left. |
 | `onFocusIn` / `onFocusOut` | `ElementRef::on_focus_in` / `on_focus_out` | none | The keyboard focus came into the view (onto it or a view inside it) from outside / left it for a view outside or none; moving between the views inside is no new coming in. A panel notes where its focus is and puts it back later with `ref.focus()`. |

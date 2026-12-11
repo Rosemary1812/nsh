@@ -492,10 +492,17 @@ frame id:overlay 108 110 50 10
 expect Placed right
 listens id:overlay onPressOutside
 listens id:overlay onCancel
-# A finger down outside it.
+# Both the ordinary child and the portal are logically inside the view.
+touch start id:anchor 1 1
+touch end
+touch start id:overlay 1 1
+touch end
+expect Outside view 0
+# A finger down on a sibling is outside both.
 touch start text:"At a point" 5 5
 touch end
 expect Pressed outside
+expect Outside view 1
 # At a point by the right edge: no room on the right, so on the left; kept
 # 4 points from the top.
 tap id:point
